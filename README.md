@@ -23,11 +23,15 @@ Funciona de dos maneras:
 
 No cruza el fader de un lado a otro: mira la estructura de las dos canciones y las mezcla por bandas.
 
-1. Busca en la que entra el compás donde aparece el bajo y en la que sale un cambio de frase de su último tramo, mejor donde se queda sin bajo.
+1. Elige por dónde entra la nueva: su intro, un corte de más adelante donde el bajo desaparece y vuelve, un cambio de frase o tu cue, si lo has movido. En la que sale busca un cambio de frase de su último tramo, mejor donde se queda sin bajo. La mezcla se ajusta para que quepa en las dos.
 2. La que entra empieza sin graves: primero el brillo y después los medios a media altura. Si tiene una intro larga la aprovecha entera, hasta 32 compases.
 3. Los graves se cambian en medio compás, justo donde entra el bajo de la nueva.
 4. Las dos siguen sonando juntas entre 24 y 32 compases, más rato si casan de tono, mientras la que sale va cediendo medios y agudos.
 5. Al final, un filtro paso alto se lleva lo que queda de la vieja.
+
+Si la nueva se acaba a media mezcla, el automático deshace la mezcla y sigue la que sonaba: nunca deja silencio. Si las dos iban a tempos muy distintos, al acabar la mezcla la nueva vuelve a su tempo poco a poco, en 32 compases.
+
+Puedes empezar pinchando a mano y pulsar «Automático» cuando quieras: mezcla lo que tengas cargado en el plato que espera y después sigue con la lista en uso.
 
 El botón dice cuánto falta para la próxima mezcla («mezcla en 2:04») y, durante la mezcla, cuántos compases quedan.
 
