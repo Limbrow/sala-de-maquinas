@@ -1656,7 +1656,8 @@ function applyMix(){
   for(const d of ['A','B']){const f=!PIN||FX.colOn&&FX.col==='filtro'?mv(d+'.filt',.5):.5,k=decks[d];
     const lp=f<.48?150*2**(f/.48*7):22000;let hp=f>.52?20*2**((f-.52)/.48*5.6):20;
     if(tm&&tm.from===d&&!TD[d].buf)hp=Math.max(hp,20*2**(ramp((pos-tm.c0)/tm.n,.6,1)*5));
-    if(tm&&tm.from===d&&TD[d].buf&&tm.cv&&tm.cv.out&&tm.cv.out.hp)hp=Math.max(hp,20*2**(ramp((pos-tm.c0)/tm.n,tm.cv.out.hp[0],tm.cv.out.hp[1])*4.5));
+    if(tm&&tm.from===d&&TD[d].buf&&tm.cv&&tm.cv.out&&tm.cv.out.hp){const h=20*2**(ramp((pos-tm.c0)/tm.n,tm.cv.out.hp[0],tm.cv.out.hp[1])*4.5);
+      VISF[d]=h>hp*1.02?clamp(.52+Math.log2(h/20)/5.6*.48,0,1):null;hp=Math.max(hp,h)}else VISF[d]=null;
     if(Math.abs(k.l-lp)>1){k.lp.frequency.setTargetAtTime(lp,t,.05);cueDecks[d].lp.frequency.setTargetAtTime(lp,t,.05);k.l=lp}
     if(Math.abs(k.h-hp)>1){k.hp.frequency.setTargetAtTime(hp,t,.05);cueDecks[d].hp.frequency.setTargetAtTime(hp,t,.05);k.h=hp}}
   const bp=bpmAt(pos);if(Math.abs(bp-lastBpm)>.3){lastBpm=bp;dly.delayTime.setTargetAtTime(Math.min(1.9,60/bp*.75),t,.1)}
@@ -2106,6 +2107,9 @@ function tdNodes(d){const D=TD[d],x={};
   D.n=x;D.lg={}}
 // curva por puntos [[p,v],…]: antes del primero vale su v, después del último el suyo, y en medio en línea
 function curvaEn(c,p){if(!c||!c.length)return 1;if(p<=c[0][0])return c[0][1];for(let i=1;i<c.length;i++)if(p<=c[i][0]){const [a,va]=c[i-1],[b,vb]=c[i];return b>a?va+(vb-va)*(p-a)/(b-a):vb}return c[c.length-1][1]}
+// lo que la mezcla automática hace con los mandos, para enseñarlo en pantalla sin tocar tus ajustes
+const VIS={A:null,B:null},VISF={A:null,B:null};
+const eqPos=g=>g<=1?Math.sqrt(Math.max(0,g))/2:.5+(g-1)/1.2;
 function tdMix(t,pos){
   const tm=mv('trans'),bk=mv('brk');
   for(const d of ['A','B']){const D=TD[d],x=D.n;if(!x)continue;
@@ -2124,6 +2128,7 @@ function tdMix(t,pos){
     if(bk&&pos>=bk.c0&&pos<bk.c0+bk.n)al=0;
     const eq=(k,a)=>D.kill[k]?0:(D.eq[k]<=.5?(D.eq[k]*2)**2:1+(D.eq[k]-.5)*1.2)*a;
     const set=(k,node,v,tc)=>{if(Math.abs((D.lg[k]??-1)-v)>.002){node.gain.setTargetAtTime(v,t,tc);D.lg[k]=v}};
+    VIS[d]=tm&&D.buf&&(d===tm.to||d===tm.from)?{lo:eqPos(eq('lo',al)),mi:eqPos(eq('mi',am)),hi:eqPos(eq('hi',ah)),vol:f}:null;
     set('fad',x.fad,D.buf?f:0,.02);set('lo',x.lo,eq('lo',al),.015);set('mi',x.mi,eq('mi',am),.015);set('hi',x.hi,eq('hi',ah),.015);
     set('tin',x.tin,(D.m?D.m.gan:1)*2**((D.trim-.5)*4),.03);set('cue',x.cue,cue4&&cueOn[d]?1:0,.02)}
 }
@@ -2290,8 +2295,9 @@ function pintaMarcas(D){if(!D.dur)return;
 /* onda ampliada: la ventana son ZW segundos de reloj, no de canción, así que dos platos con el mismo tempo
    (uno siguiendo al otro con Sync) enseñan los pulsos a la misma distancia y se cuadran a ojo */
 function dibuja(D,pos){const cv=D.zc,W=cv.width,H=cv.height;if(!W||!H)return;const g=cv.getContext('2d'),dpr=window.devicePixelRatio||1;
-  let rv=D.on?D.rate:1+D.pitch*D.rng/100;
-  if(!D.on&&D.sync&&D.m&&lider!==D.d&&ctx&&off!=null&&vivo())rv=tdBase(D,ctx.currentTime).r;
+  // la escala sigue el tempo del plato (fader o sync), nunca el jog ni las correcciones finas: si no, girar el jog acercaba y alejaba la onda
+  let rv=1+D.pitch*D.rng/100;
+  if(D.sync&&D.m&&lider!==D.d&&ctx&&off!=null&&vivo())rv=tdBase(D,ctx.currentTime).r;
   const pps=100,win=ZW*rv,t0=pos-win/2,sc=W/(win*pps),x0=t0*pps;
   g.globalAlpha=1;g.fillStyle=COL.code;g.fillRect(0,0,W,H);
   const X=tt=>(tt-t0)/win*W;
@@ -2473,9 +2479,15 @@ let autoTxt='';
 function pintaAuto(txt){const b=$('#autoPin');if(!b)return;b.setAttribute('aria-pressed',String(AUTO));const t=AUTO?'Automático'+(txt?': '+txt:': sí'):'Automático';if(t!==autoTxt){autoTxt=t;b.textContent=t}}
 function toggleAuto(){AUTO=!AUTO;autoPlan=null;pintaAuto();
   if(!AUTO)return aviso('Automático apagado.');
+  // lo que ya tienes cargado y sin sonar cuenta como elegido por ti: el automático no lo cambia
+  ['A','B'].forEach(d=>{const D=TD[d];D.mano=!!(D.buf&&!D.on)});
   if(['A','B'].some(d=>TD[d].on))return aviso(LIS.act?'Automático encendido: sigue «'+nomLis(LIS.act)+'» en orden.':'Automático encendido: elige el siguiente tema y mezcla solo.');
-  // no suena nada: con una lista en uso arranca él mismo desde el primer tema sin sonar
-  if(!LIS.act)return aviso('Pon un tema a sonar, o abre una lista, y el automático sigue desde ahí.');
+  // no suena nada pero hay temas cargados: empieza por el de A (o el de B si A está vacío) y el otro entra después
+  const ya=TD.A.buf?'A':TD.B.buf?'B':null;
+  if(ya){initAudio();const D=TD[ya],o=TD[ya==='A'?'B':'A'];D.mano=false;D.p0=D.cue||0;setMix(ya+'.vol',1);setMix('xf',ya==='A'?0:1);accion('t'+ya+'.play',1,true);
+    return aviso('Automático: empieza «'+D.it.n+'»'+(o.buf?' y después entra «'+o.it.n+'».':'.'))}
+  // no suena nada ni hay nada cargado: con una lista en uso arranca él mismo desde el primer tema sin sonar
+  if(!LIS.act)return aviso('Carga un tema en un plato, o abre una lista, y el automático empieza por ahí.');
   const id=listaDe(LIS.act).find(x=>PORID.has(x)&&!SON.has(x));if(!id){AUTO=false;pintaAuto();return aviso('En «'+nomLis(LIS.act)+'» no queda nada sin sonar.')}
   initAudio();autoCarga=true;const go=()=>{const D=TD.A;D.p0=D.cue||0;setMix('A.vol',1);setMix('xf',0);if(!D.on)accion('tA.play',1,true)};
   aviso('Automático: empieza «'+nomLis(LIS.act)+'».');
@@ -2485,14 +2497,14 @@ function autoTick(t){if(!AUTO||!PIN)return;
   const O=['A','B'].find(d=>TD[d].on&&TD[d].m&&xfG(d)*mv(d+'.vol',1)>.3);if(!O){autoPlan=null;return}
   // el que suena cuenta ya como sonado, aunque la ventana esté tapada y no se repinte
   if(!SON.has(TD[O].id)){SON.add(TD[O].id);try{refresca(TD[O].id)}catch{}}
-  const I=O==='A'?'B':'A',DO=TD[O],DI=TD[I];
+  const I=O==='A'?'B':'A',DO=TD[O],DI=TD[I];DO.mano=false;
   // si le dan play a mano al que espera sin que se oiga, se para: el automático lo arranca él en su sitio
   if(DI.on&&DI.buf&&!SON.has(DI.id)&&xfG(I)*mv(I+'.vol',1)<.05&&!(cue4&&cueOn[I])){tdPara(DI,autoPlan&&autoPlan.i===DI.id?autoPlan.e:DI.cue);aviso('No hace falta darle al play: el automático arranca «'+DI.it.n+'» él solo cuando toca.');return}
   if(DI.on||autoCarga||DI.carg)return; // mientras se carga algo en el plato que espera, no se toca
   // con una lista en uso, en el plato que espera tiene que estar el siguiente de la lista, no lo que quedara de antes
   let quiero=null;if(LIS.act){const l=listaDe(LIS.act),i=l.indexOf(DO.id);quiero=(i>=0?l.slice(i+1):l).find(x=>PORID.has(x)&&!SON.has(x)&&x!==DO.id)||null}
-  if(quiero&&DI.id!==quiero&&!(DI.mano&&DI.buf&&!SON.has(DI.id))){autoCarga=true;autoPlan=null;cargaPista(I,quiero,true).finally(()=>{autoCarga=false});return}
-  if(!DI.buf||SON.has(DI.id)||DI.id===DO.id){const id=sigAuto(O);if(!id){AUTO=false;pintaAuto();aviso(LIS.act?'Se acaba «'+nomLis(LIS.act)+'»: este es el último tema, el automático se apaga.':'El automático no encuentra más temas sin sonar.');return}
+  if(quiero&&DI.id!==quiero&&!(DI.mano&&DI.buf)){autoCarga=true;autoPlan=null;cargaPista(I,quiero,true).finally(()=>{autoCarga=false});return}
+  if(!DI.buf||(!DI.mano&&SON.has(DI.id))||DI.id===DO.id){const id=sigAuto(O);if(!id){AUTO=false;pintaAuto();aviso(LIS.act?'Se acaba «'+nomLis(LIS.act)+'»: este es el último tema, el automático se apaga.':'El automático no encuentra más temas sin sonar.');return}
     autoCarga=true;autoPlan=null;cargaPista(I,id,true).finally(()=>{autoCarga=false});return}
   if(!DI.m||!DI.env||!DO.env)return;
   if(!autoPlan||autoPlan.o!==DO.id||autoPlan.i!==DI.id){const pl=planMezcla(DO,DI);
@@ -2595,6 +2607,12 @@ const filtTxt=f=>f<.48?'solo graves':f>.52?'solo agudos':'abierto';
 let ver=null,lastTk='',armC=null,armCT=null,famSel=null,lastCola=null,nComp=[8,16,32].includes(LS.get('compases',16))?LS.get('compases',16):16;
 function nomPlato(d){const D=TD[d];if(D.carg)return 'Cargando «'+D.carg+'»…';if(D.buf)return D.it.n;
   const st=styleById(mv(d+'.estilo'));return st?st.name:S.tracks.some(t=>t.deck===d)?'Sesión propia':'Vacío'}
+// durante una mezcla los mandos del canal enseñan lo que hace ella (ecualizador, volumen, filtro); al acabar vuelven a tus valores
+function pintaVis(d,box,D){const vi=VIS[d],vf=VISF[d];
+  const f=vf!=null?vf:mv(d+'.filt',.5);setVal(box.querySelector('.filt'),f);const ft=filtTxt(f),fe=box.querySelector('.filtV');if(fe.textContent!==ft)fe.textContent=ft;
+  setVal(box.querySelector('.dvol'),vi?vi.vol:mv(d+'.vol',1));
+  if(vi||box.dataset.vis){box.querySelectorAll('[data-eq]').forEach(el=>{const k=el.dataset.eq;if(k!=='trim')setVal(el,vi?vi[k]:D.eq[k])});
+    if(vi)box.dataset.vis='1';else delete box.dataset.vis}}
 function paintCabina(){
   const tm=mv('trans'),sel=seleccion();
   if(!ver)ver=audible();
@@ -2609,8 +2627,7 @@ function paintCabina(){
     CAPAS.forEach(k=>{const off=mv(d+'.'+k+'.k',false),kb=box.querySelector(`.kill[data-capa="${k}"]`);
       kb.setAttribute('aria-pressed',String(!off));kb.parentNode.classList.toggle('fuera',off);
       setVal(box.querySelector(`input[data-capa="${k}"]`),mv(d+'.'+k,1))});
-    const f=mv(d+'.filt',.5);setVal(box.querySelector('.filt'),f);box.querySelector('.filtV').textContent=filtTxt(f);
-    setVal(box.querySelector('.dvol'),mv(d+'.vol',1));
+    pintaVis(d,box,D);
     const cb=box.querySelector('.cargar');cb.disabled=!sel||!!tm;
     cb.textContent=armC===d?'Está sonando. ¿Cargar?':'Cargar';cb.title=sel?'Cargar '+sel.n+' en el plato '+d:'';
     const vb=document.querySelector(`.ver [data-ver="${d}"]`);vb.setAttribute('aria-pressed',String(ver===d));vb.querySelector('.vn').textContent=nom;
@@ -2664,6 +2681,7 @@ function paintProgress(){
   const mz=tm?(pos!=null&&pos>=tm.c0?`Mezclando ${Math.min(tm.n,Math.floor(pos-tm.c0)+1)} de ${tm.n}`:'Empieza en '+Math.max(1,Math.ceil(tm.c0-(pos??tm.c0)))):'';
   if(mz!==lastMz){lastMz=mz;if(mz)$('#mezclarT').textContent=mz;else paintCabina()}
   if(pos!=null&&tm&&pos>=tm.c0&&document.activeElement!==$('#xf'))$('#xf').value=tm.to==='B'?p:1-p;
+  for(const d of ['A','B'])if(VIS[d]||VISF[d]!=null||document.querySelector(`.plato[data-d="${d}"]`)?.dataset.vis)pintaVis(d,document.querySelector(`.plato[data-d="${d}"]`),TD[d]);
   const ai=aire('A',pos)+aire('B',pos)+(ob?ob.n:'');
   if(ai!==lastAire){lastAire=ai;for(const d of ['A','B']){const s=aire(d,pos);
     const box=document.querySelector(`.plato[data-d="${d}"]`);box.dataset.aire=s;box.querySelector('.aire').textContent=AIRE[s];TD[d].ol.dataset.aire=s;
