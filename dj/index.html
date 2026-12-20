@@ -2508,14 +2508,20 @@ function autoTick(t){if(!AUTO||!PIN)return;
     autoCarga=true;autoPlan=null;cargaPista(I,id,true).finally(()=>{autoCarga=false});return}
   if(!DI.m||!DI.env||!DO.env)return;
   if(!autoPlan||autoPlan.o!==DO.id||autoPlan.i!==DI.id){const pl=planMezcla(DO,DI);
-    if(!pl){const n=16,sal=puntoSalida(DO,n);if(sal==null)return;autoPlan={o:DO.id,i:DI.id,s:sal,e:puntoEntrada(DI,n),n}}
+    if(!pl){let n=16,sal=puntoSalida(DO,n);
+      // temas cortos (un minuto o así): mezcla más corta, que acabe justo antes del final del que sale
+      if(sal==null){const x=energiaBarras(DO);if(!x||!x.nb)return;n=Math.max(4,Math.min(16,Math.floor(x.nb*.3/4)*4));sal=x.b0+Math.max(0,x.nb-n-1)*x.bar}
+      autoPlan={o:DO.id,i:DI.id,s:sal,e:puntoEntrada(DI,n),n}}
     else autoPlan={o:DO.id,i:DI.id,...pl};
-    aviso('Automático: «'+DI.it.n+'» entra en el '+mmss(autoPlan.s)+' de «'+DO.it.n+'»'+(autoPlan.pre?': se mezclan '+autoPlan.n+' compases, con el cambio de graves en el '+autoPlan.pre+'.':'.'))}
+    aviso('Automático: «'+DI.it.n+'» entra en el '+mmss(autoPlan.s)+' de «'+DO.it.n+'»'+(autoPlan.pre?': se mezclan '+autoPlan.n+' compases, con el cambio de graves en el '+autoPlan.pre+'.':': se mezclan '+autoPlan.n+' compases.'))}
   const pos=tdPos(DO,t),bar=240/(DO.m.bpm*DO.rate);
   if(pos>autoPlan.s+bar)autoPlan.s=pos+2*bar; // se ha pasado el punto (un salto, un cue): mezcla en cuanto se pueda
   const quedan=(autoPlan.s-pos)/bar;pintaAuto('mezcla en '+mmss((autoPlan.s-pos)/DO.rate));
   // el reloj de la sala tiene que ir con el que suena antes de contar compases; si nadie manda el tempo, manda él
-  if(quedan<=1.5&&quedan>.2){if(!lider&&!S.play.on)hazLider(O);DI.p0=autoPlan.e;lista[I]=true;startMix(autoPlan.n,Math.round(posNow()+quedan),autoPlan.curva);autoPlan=null}}
+  if(quedan<=1.5&&quedan>.2){if(!lider&&!S.play.on)hazLider(O);DI.p0=autoPlan.e;lista[I]=true;
+    // si al que sale no le quedan los compases de la mezcla, se acorta para que no se quede en silencio a medias
+    const resto=(DO.dur-pos)/bar-quedan,n=Math.max(2,Math.min(autoPlan.n,Math.floor(resto-.5)));
+    startMix(n,Math.round(posNow()+quedan),autoPlan.curva);autoPlan=null}}
 function romper(n){if(!vivo())return;setMix('brk',{c0:Math.floor(posNow())+1,n})}
 function housekeeping(){
   const tm=mv('trans');
