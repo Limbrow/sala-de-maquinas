@@ -1,0 +1,17 @@
+{
+  "name": "sala-de-maquinas",
+  "productName": "Sala de máquinas",
+  "version": "0.1.0",
+  "description": "Cabina para pinchar música generada por ordenador con una controladora MIDI",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "copiar": "mkdir -p app && cp ../dj/index.html app/index.html",
+    "start": "npm run copiar && electron .",
+    "empaquetar": "npm run copiar && electron-packager . \"Sala de maquinas\" --platform=darwin --arch=arm64 --out=dist --overwrite --ignore=^/dist"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.1"
+  }
+}
