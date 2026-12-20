@@ -2158,8 +2158,10 @@ function tdFuera(D){if(D.on||D.v)tdPara(D);D.tok++;
   Object.assign(D,{buf:null,env:null,tiles:null,m:null,id:'',it:null,loop:null,ult:null,lin:null,hot:[],cue:0,p0:0,on:false,carg:'',arm:null,st:''});
   lista[D.d]=false;if(lider===D.d)cedeLider(D.d);guardaPlatos()}
 /* quién marca el tempo: un plato de canción (líder) arrastra el reloj, y todo lo demás sigue al reloj */
+// pasa una velocidad a posición del fader de tempo, ampliando el recorrido (±16, y más si hace falta) para que el tempo no salte
+function pitchDe(D,rate){if(!Number.isFinite(rate))return D.pitch||0;const c=Math.abs(rate-1)*100;if(c>D.rng)D.rng=c<=16?16:Math.ceil(c/10)*10;return clamp((rate-1)*100/D.rng,-1,1)}
 function hazLider(d){const D=TD[d];if(!D.m||!ctx)return;if(off==null)syncOff();lider=d;
-  if(D.on){let p=(D.rate-1)*100/D.rng;if(Math.abs(p)>1&&D.rng<16){D.rng=16;p/=2}D.pitch=Math.abs(p)<.004?0:clamp(p,-1,1);D.pick=true}
+  if(D.on){const p=pitchDe(D,D.rate);D.pitch=Math.abs(p)<.004?0:p;D.pick=true}
   if(!S.play.on){const t=ctx.currentTime,eb=D.m.bpm*D.rate;if(eb<40||eb>220)return;
     let c=(tdPos(D,t)-D.m.g0)/(60/D.m.bpm)/4;if(c<0)c+=16*Math.ceil(-c/16);
     S.play.bpm=eb;S.play.ramp=null;S.play.t0=(t+off-nudge/1000-c*240/eb)*1000;qFrom=null}}
@@ -2259,7 +2261,7 @@ function tdRango(d){const D=TD[d];D.rng=D.rng===8?16:8;LS.set('rng.'+d,D.rng)}
 function tdSyncBtn(d){const D=TD[d],o=otro(d);D.sync=!D.sync;LS.set('sync.'+d,D.sync);D.ph=0;
   if(!D.buf||!D.on||!D.m||lider===d)return;
   if(D.sync){if(!(S.play.on||lider||(o.on&&o.sync&&o.m))){if(o.on&&o.m)hazLider(o.d);else hazLider(d)}}
-  else{let p=(D.rate-1)*100/D.rng;if(Math.abs(p)>1&&D.rng<16){D.rng=16;p/=2}D.pitch=clamp(p,-1,1);D.pick=true}}
+  else{D.pitch=pitchDe(D,D.rate);D.pick=true}}
 function tdLider(d){const D=TD[d];if(!D.buf||!D.m)return;if(lider===d){lider=null;return}if(D.on)hazLider(d);else aviso('Para marcar el tempo, el plato '+d+' tiene que estar sonando.')}
 function tdRej(d,op){const D=TD[d],m=D.m;if(!m)return;
   if(op==='-')m.g0-=.005;else if(op==='+')m.g0+=.005;else if(op==='aqui')m.g0=tdPos(D);
@@ -2444,16 +2446,35 @@ function bandas(D){const e=D.env,m=D.m;if(!e||!m||!e.lo||!e.lo.length)return nul
     for(let i=i0;i<i1&&i<N;i++){l+=e.lo[i];mi+=e.mi[i];h+=e.hi[i];c++}if(c){L[k]=l/c;M[k]=mi/c;H[k]=h/c}}
   const med=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length*.6)]||1e-9;
   return {L,M,H,bar,b0,nb,mL:med(L),mT:med(L.map((v,i)=>v+M[i]+H[i]))}}
+// sitios por donde puede entrar un tema en una mezcla: antes (compases que suena sin graves) y g (donde entra su bajo, el cambio)
+function entradas(x,D,tono){const {L,nb,mL}=x,ops=[],sube=k=>mediaE(L,k,k+4)>=mL*.65&&mediaE(L,k-4,k)<mL*.5;
+  // tu cue, si no está en el primer pulso: desde ahí, con el cambio donde entre su bajo
+  const kc=D.m?Math.round((D.cue-x.b0)/x.bar):0;
+  if(kc>=4&&kc<nb-40){let antes=16;if(mediaE(L,kc,kc+4)<mL*.55)for(let k=kc+4;k<=kc+32&&k<nb-8;k+=4)if(sube(k)){antes=k-kc;break}
+    return [{de:'cue',ent:kc,antes,g:kc+antes}]}
+  // la intro, como siempre: con su intro larga se aprovecha entera, hasta 32 compases
+  let g=golpe(x),antes;if(g>=8){antes=Math.min(32,Math.floor(g/8)*8||8)}else{antes=tono?32:24;g=antes}
+  ops.push({de:'intro',ent:g-antes,antes,g});
+  // cortes de más adelante: el bajo desaparece al menos 8 compases y vuelve; se entra en el corte y el cambio cae donde vuelve
+  for(let r=Math.max(g+16,16);r<=Math.min(nb*.7,nb-48);r+=4){if(!sube(r))continue;
+    let len=0;while(len<32&&r-len-1>=0&&L[r-len-1]<mL*.6)len++;
+    const a=Math.floor(len/8)*8;if(a<8)continue;
+    if(ops.some(o=>Math.abs(o.g-r)<16))continue;
+    ops.push({de:'corte',ent:r-a,antes:a,g:r})}
+  // sin cortes: un cambio de frase hacia el primer tercio, entrando sin graves 16 compases como con una intro
+  if(ops.length<2)for(const f of [.25,.4]){const e=Math.round(nb*f/16)*16;if(e>=g+16&&e+16<=nb-48&&!ops.some(o=>Math.abs(o.ent-e)<16))ops.push({de:'frase',ent:e,antes:16,g:e+16})}
+  return ops}
 function golpe(x){const {L,nb,mL}=x;// primer compás donde entra el bajo después de una intro sin él
   if(mediaE(L,0,8)>=mL*.55)return 0; // el bajo está desde el principio
   for(let k=4;k<Math.min(nb-8,64,Math.floor(nb*.3));k++)if(mediaE(L,k,k+4)>=mL*.7&&mediaE(L,k-4,k)<mL*.45)return Math.round(k/4)*4;
   return 0}
+// a qué velocidad sonará el que entra: con Sync, la del que sale (al doble o la mitad si hace falta); sin Sync, la suya. Nunca menos de 1, por prudencia
+function velEntra(DO,DI){if(!DI.sync||!DO.m||!DI.m)return Math.max(1,1+DI.pitch*DI.rng/100);const cb=DO.m.bpm*DO.rate,tb=DI.m.bpm*2**Math.round(Math.log2(cb/DI.m.bpm));return Math.max(1,cb/tb)}
 function planMezcla(DO,DI){const xo=bandas(DO),xi=bandas(DI);if(!xo||!xi||xo.nb<40||xi.nb<24)return null;
   const tono=!!(compat(DI.it,{...(ANA[DO.id]||{}),id:DO.id})&2);
-  // antes del cambio de graves: el que entra se va metiendo; con su intro larga se aprovecha entera, hasta 32 compases
-  let g=golpe(xi),antes;
-  if(g>=8){antes=Math.min(32,Math.floor(g/8)*8||8)}else{antes=tono?32:24;g=antes}
-  const ent=g-antes;
+  // por dónde entra: la intro, un corte de más adelante donde el bajo vuelve, o tu cue si lo has movido
+  const ops=entradas(xi,DI,tono),op=ops.find(o=>o.de==='cue')||ops[Math.floor(Math.random()*ops.length)];
+  const {g,antes,ent}=op;
   // en el que sale: el cambio de graves en un cambio de frase de su último tramo, mejor donde se queda sin bajo
   const tot=xo.mL||1;let best=null,bs=-1e9;
   const quiere=tono?32:24; // compases que el que sale tiene que aguantar después del cambio para convivir
@@ -2461,8 +2482,10 @@ function planMezcla(DO,DI){const xo=bandas(DO),xi=bandas(DI);if(!xo||!xi||xo.nb<
   if(best==null)best=Math.max(antes,Math.floor((xo.nb-quiere)/8)*8);
   // después del cambio: los dos siguen juntos un rato y luego el que sale se aparta; más rato si casan de tono
   const resto=xo.nb-best;let despues=Math.min(resto-1,tono?32:24);if(despues<8)despues=Math.max(4,resto-1);
+  // y el que entra tiene que durar toda la mezcla y algo más; si no cabe ni recortando el final, mezcla sencilla
+  const rI=velEntra(DO,DI),cabe=Math.floor((DI.dur-(xi.b0+ent*xi.bar))/rI*(DO.rate||1)/xo.bar)-8;if(antes+despues>cabe)despues=cabe-antes;if(despues<4)return null;
   const n=antes+despues,sw=antes/n,q=x=>Math.min(1,x/n),fin=1-q(Math.min(8,despues*.4));
-  return {s:xo.b0+(best-antes)*xo.bar,e:xi.b0+ent*xi.bar,n,pre:antes,post:despues,golpe:g,
+  return {s:xo.b0+(best-antes)*xo.bar,e:op.de==='cue'?DI.cue:xi.b0+ent*xi.bar,n,pre:antes,post:despues,golpe:g,de:op.de,
     curva:{sw,pts:1,
       // el que entra: primero el brillo, luego medios a medias mientras conviven, graves en el cambio
       in:{v:[[0,0],[q(4),1]],h:[[0,0],[sw*.35,.85],[sw,1]],m:[[sw*.25,0],[sw*.7,.55],[sw,.7],[sw+(1-sw)*.35,1]],l:[[sw-q(.5),0],[sw,1]]},
@@ -2492,7 +2515,15 @@ function toggleAuto(){AUTO=!AUTO;autoPlan=null;pintaAuto();
   initAudio();autoCarga=true;const go=()=>{const D=TD.A;D.p0=D.cue||0;setMix('A.vol',1);setMix('xf',0);if(!D.on)accion('tA.play',1,true)};
   aviso('Automático: empieza «'+nomLis(LIS.act)+'».');
   (TD.A.id===id&&TD.A.buf?Promise.resolve():cargaPista('A',id,true)).then(()=>{if(AUTO)go()}).finally(()=>{autoCarga=false})}
-function autoTick(t){if(!AUTO||!PIN)return;
+function autoTick(t){
+  // vuelta al tempo propio después de una mezcla: lenta, solo cuando ese plato ya marca el tempo, y sin mezcla en marcha
+  for(const d of ['A','B']){const D=TD[d],v=D.vuelta;if(!v)continue;
+    if(!D.on||mv('trans')){D.vuelta=null;continue} // si empieza otra mezcla, se queda en el tempo que llevaba, sin saltos
+    if(!D.m||D.sync&&lider&&lider!==d)continue; // mientras siga a otro plato, espera
+    if(v.t==null){v.t=t;v.dur=32*240/(D.m.bpm*v.r)}
+    const k=clamp((t-v.t)/v.dur,0,1),r=v.r+(1-v.r)*k*k*(3-2*k);D.pitch=pitchDe(D,r);D.pick=true;
+    if(k>=1){D.vuelta=null;D.pitch=0;D.rng=v.rng}}
+  if(!AUTO||!PIN)return;
   if(mv('trans')){const tm=mv('trans');pintaAuto('mezclando, '+Math.max(0,Math.ceil(tm.c0+tm.n-posNow()))+' compases');return}
   const O=['A','B'].find(d=>TD[d].on&&TD[d].m&&xfG(d)*mv(d+'.vol',1)>.3);if(!O){autoPlan=null;return}
   // el que suena cuenta ya como sonado, aunque la ventana esté tapada y no se repinte
@@ -2513,23 +2544,29 @@ function autoTick(t){if(!AUTO||!PIN)return;
       if(sal==null){const x=energiaBarras(DO);if(!x||!x.nb)return;n=Math.max(4,Math.min(16,Math.floor(x.nb*.3/4)*4));sal=x.b0+Math.max(0,x.nb-n-1)*x.bar}
       autoPlan={o:DO.id,i:DI.id,s:sal,e:puntoEntrada(DI,n),n}}
     else autoPlan={o:DO.id,i:DI.id,...pl};
-    aviso('Automático: «'+DI.it.n+'» entra en el '+mmss(autoPlan.s)+' de «'+DO.it.n+'»'+(autoPlan.pre?': se mezclan '+autoPlan.n+' compases, con el cambio de graves en el '+autoPlan.pre+'.':': se mezclan '+autoPlan.n+' compases.'))}
+    aviso('Automático: «'+DI.it.n+'»'+(autoPlan.e>8?' entra desde su '+mmss(autoPlan.e)+(autoPlan.de==='cue'?' (tu cue)':'')+' en':' entra en')+' el '+mmss(autoPlan.s)+' de «'+DO.it.n+'»'+(autoPlan.pre?': se mezclan '+autoPlan.n+' compases, con el cambio de graves en el '+autoPlan.pre+'.':': se mezclan '+autoPlan.n+' compases.'))}
   const pos=tdPos(DO,t),bar=240/(DO.m.bpm*DO.rate);
   if(pos>autoPlan.s+bar)autoPlan.s=pos+2*bar; // se ha pasado el punto (un salto, un cue): mezcla en cuanto se pueda
   const quedan=(autoPlan.s-pos)/bar;pintaAuto('mezcla en '+mmss((autoPlan.s-pos)/DO.rate));
   // el reloj de la sala tiene que ir con el que suena antes de contar compases; si nadie manda el tempo, manda él
   if(quedan<=1.5&&quedan>.2){if(!lider&&!S.play.on)hazLider(O);DI.p0=autoPlan.e;lista[I]=true;
     // si al que sale no le quedan los compases de la mezcla, se acorta para que no se quede en silencio a medias
-    const resto=(DO.dur-pos)/bar-quedan,n=Math.max(2,Math.min(autoPlan.n,Math.floor(resto-.5)));
+    const resto=(DO.dur-pos)/bar-quedan,restoI=(DI.dur-autoPlan.e)/velEntra(DO,DI)/bar-2,n=Math.max(2,Math.min(autoPlan.n,Math.floor(resto-.5),Math.floor(restoI)));
     startMix(n,Math.round(posNow()+quedan),autoPlan.curva);autoPlan=null}}
 function romper(n){if(!vivo())return;setMix('brk',{c0:Math.floor(posNow())+1,n})}
 function housekeeping(){
   const tm=mv('trans');
   if(!vivo()){if(tm&&tm.by===TAB&&LOCAL)setMix('trans',null);return}
   const pos=posNow();
-  if(tm&&pos>=tm.c0+tm.n&&(tm.by===TAB||pos>=tm.c0+tm.n+2)){setMix('xf',tm.to==='B'?1:0);setMix('trans',null);
-    const F=TD[tm.from],N=TD[tm.to];rastro('fin mezcla '+tm.from+'→'+tm.to+' entra sonando '+N.on+' arm '+JSON.stringify(N.arm));if(F.buf&&F.on)tdPara(F);lista.A=lista.B=false;
-    if(!S.play.on&&!lider&&N.buf&&N.on&&N.m)hazLider(tm.to)}
+  // red: si el que entra se acaba (o no llega a sonar) a media mezcla, se deshace la mezcla y sigue el que salía, nunca silencio
+  if(tm&&tm.by===TAB&&pos>=tm.c0+1&&pos<tm.c0+tm.n){const N=TD[tm.to],F=TD[tm.from];
+    if(N.buf&&!N.on&&!N.arm&&F.buf&&F.on){rastro('mezcla deshecha: '+tm.to+' no suena');SON.add(N.id);N.mano=false;try{refresca(N.id)}catch{}setMix('trans',null);setMix('xf',tm.from==='B'?1:0);lista.A=lista.B=false;
+      aviso('«'+N.it.n+'» se ha acabado antes que la mezcla: sigue «'+F.it.n+'».');return}}
+  if(tm&&pos>=tm.c0+tm.n&&(tm.by===TAB||pos>=tm.c0+tm.n+2)){const F=TD[tm.from],N=TD[tm.to],sigue=N.buf&&!N.on&&F.buf&&F.on;
+    setMix('xf',(sigue?tm.from:tm.to)==='B'?1:0);setMix('trans',null);
+    rastro('fin mezcla '+tm.from+'→'+tm.to+' entra sonando '+N.on+' arm '+JSON.stringify(N.arm));if(F.buf&&F.on&&!sigue)tdPara(F);lista.A=lista.B=false;
+    if(!S.play.on&&!lider&&N.buf&&N.on&&N.m)hazLider(tm.to);
+    if(AUTO&&!sigue&&N.on&&N.m&&Math.abs(N.rate-1)>.01)N.vuelta={t:null,r:N.rate,rng:N.rng>16?16:N.rng}}
   const a=mv('auto');
   if(a&&a.by===TAB&&S.play.on){
     if(!mv('trans')&&pos>=a.next-1.2){startMix(16);const t2=mv('trans');if(t2)setMix('auto',{...a,next:t2.c0+t2.n+a.cada,brk:t2.c0+t2.n+Math.round(a.cada/8)*4})}
@@ -3597,7 +3634,7 @@ function start(d){
   requestAnimationFrame(frame);connect();
 }
 /* para probar desde la consola */
-window.__sala={planMezcla,bandas,FX,FXN,fxSet,LIS,PORID,tdIr,get avisoTxt(){return avisoTxt},RASTRO,toggleAuto,puntoSalida,puntoEntrada,sigAuto,get autoPlan(){return autoPlan},get AUTO(){return AUTO},S,M,TD,LIB,STYLES,decks,mv,setMix,startMix,loadStyle,cargaPista,cargaSel,accion,onMidi,posNow,cycAt,bpmAt,setLib,tdPos,styleById,objetivo,aire,analiza,romper,setTab,navega,LIS,listaDe,abreLis,nuevaLis,anadeLis,quitaLis,mueveLis,sigLis,borraLis,renLis,m3u,cargaListas,etiquetas,destino,refComp,compat,cam,nomTono,SON,selLib,filtra,analizaTodo,soloComp,tdPlay,tdSyncBtn,tdLider,get vista(){return vista},get PIN(){return PIN},get anaOn(){return anaOn},get ZW(){return ZW},get ctx(){return ctx},get lider(){return lider},get ANA(){return ANA},get master(){return master},get mapa(){return mapa},get midi(){return midi}};
+window.__sala={entradas,planMezcla,bandas,FX,FXN,fxSet,LIS,PORID,tdIr,get avisoTxt(){return avisoTxt},RASTRO,toggleAuto,puntoSalida,puntoEntrada,sigAuto,get autoPlan(){return autoPlan},get AUTO(){return AUTO},S,M,TD,LIB,STYLES,decks,mv,setMix,startMix,loadStyle,cargaPista,cargaSel,accion,onMidi,posNow,cycAt,bpmAt,setLib,tdPos,styleById,objetivo,aire,analiza,romper,setTab,navega,LIS,listaDe,abreLis,nuevaLis,anadeLis,quitaLis,mueveLis,sigLis,borraLis,renLis,m3u,cargaListas,etiquetas,destino,refComp,compat,cam,nomTono,SON,selLib,filtra,analizaTodo,soloComp,tdPlay,tdSyncBtn,tdLider,get vista(){return vista},get PIN(){return PIN},get anaOn(){return anaOn},get ZW(){return ZW},get ctx(){return ctx},get lider(){return lider},get ANA(){return ANA},get master(){return master},get mapa(){return mapa},get midi(){return midi}};
 window.claude?.hot?.snapshot?.(()=>({tracks:S.tracks.map(strip),mix:M}));
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }
